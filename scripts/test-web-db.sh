@@ -24,4 +24,4 @@ for migration in migrations/*/up.sql; do
 done
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/web_transactions.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/web_security.sql
-cargo test --test web_http --test web_concurrency --test web_delivery -- --ignored
+cargo test --test web_http --test web_concurrency --test web_delivery --test reengagement_db -- --ignored
