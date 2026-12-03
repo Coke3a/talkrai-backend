@@ -1,14 +1,12 @@
 name: Daily Re-engagement
 
-# Paused until the owner confirms /internal/reengagement/preview on their phone — see docs/plans/2026-12-03-reengagement-nudges.md; then uncomment schedule.
-#
 # Fires the idempotent internal endpoint that enqueues evening reminder jobs (spec §C.7).
 # 13:00 UTC = 20:00 ICT — the product's "alone at night" prime moment.
 # GitHub cron can drift under load; if exact timing matters later, move to a Fly.io scheduled
 # machine in sin. The backend is unchanged either way.
 on:
-  # schedule:
-  #   - cron: "0 13 * * *"
+  schedule:
+    - cron: "0 13 * * *"
   workflow_dispatch: {}
 
 jobs:
