@@ -45,7 +45,9 @@ pub fn compact_atmosphere(atmosphere: &str) -> String {
         parts.join(" | ")
     }
 }
-pub fn build_system_prompt(
+/// Character, scene and relationship context shared by live chat and nudges.
+/// Ends with the `Mood: … | Relationship: …` line.
+pub fn character_context(
     character: &Character,
     scene: &Scene,
     session: &RoleplaySession,
@@ -88,6 +90,16 @@ pub fn build_system_prompt(
         session.relationship_level().as_str(),
         session.relationship_level().relationship_prompt_modifier(),
     ));
+
+    prompt
+}
+
+pub fn build_system_prompt(
+    character: &Character,
+    scene: &Scene,
+    session: &RoleplaySession,
+) -> String {
+    let mut prompt = character_context(character, scene, session);
 
     prompt.push_str(
         r#"
