@@ -170,7 +170,7 @@ impl SendReengagementReminderUseCase {
             contents: reply_bubble(&content, location, time_of_day, scene.atmosphere()),
             sender_name: name.to_string(),
             sender_icon_url: character.avatar_url().unwrap_or_default().to_string(),
-            quick_reply: Some(vec![QUICK_REPLY_TEXT.to_string()]),
+            quick_reply: None,
         }];
 
         if bonus > 0 {
@@ -190,6 +190,11 @@ impl SendReengagementReminderUseCase {
                 sender_icon_url: String::new(),
                 quick_reply: None,
             });
+        }
+
+        // LINE renders a quick reply only on the last message of a push.
+        if let Some(LineMessage::Flex { quick_reply, .. }) = messages.last_mut() {
+            *quick_reply = Some(vec![QUICK_REPLY_TEXT.to_string()]);
         }
 
         Ok(Composed {
@@ -236,10 +241,19 @@ impl SendReengagementReminderUseCase {
             .await?
         {
             Some(state) if !state.has_pending_turn => state,
-            _ => {
+            Some(_) => {
                 tracing::info!(
                     job_id = %job.id().as_uuid(),
-                    "Story no longer eligible for a nudge; skipping"
+                    reason = "reply_in_flight",
+                    "Skipping re-engagement nudge"
+                );
+                return Ok(());
+            }
+            None => {
+                tracing::info!(
+                    job_id = %job.id().as_uuid(),
+                    reason = "no_eligible_state",
+                    "Skipping re-engagement nudge"
                 );
                 return Ok(());
             }
@@ -247,8 +261,9 @@ impl SendReengagementReminderUseCase {
         let Some(stage) = NudgeStage::from_days_since(state.days_since) else {
             tracing::info!(
                 job_id = %job.id().as_uuid(),
+                reason = "not_a_stage_day",
                 days_since = state.days_since,
-                "Not a nudge day for this story; skipping"
+                "Skipping re-engagement nudge"
             );
             return Ok(());
         };
@@ -914,13 +929,20 @@ mod tests {
             } => {
                 assert_eq!(sender_name, NAME);
                 assert_eq!(sender_icon_url, "https://example.com/miko.png");
-                assert_eq!(quick_reply, &Some(vec!["กลับมาแล้ว".to_string()]));
+                assert_eq!(quick_reply, &None);
             }
             LineMessage::Text { .. } => panic!("expected the character bubble"),
         }
         assert!(alt(&messages[1]).contains("+8 เครดิต"));
         match &messages[1] {
-            LineMessage::Flex { sender_name, .. } => assert_eq!(sender_name, ""),
+            LineMessage::Flex {
+                sender_name,
+                quick_reply,
+                ..
+            } => {
+                assert_eq!(sender_name, "");
+                assert_eq!(quick_reply, &Some(vec!["กลับมาแล้ว".to_string()]));
+            }
             LineMessage::Text { .. } => panic!("expected the gift card"),
         }
 
@@ -947,6 +969,12 @@ mod tests {
         let pushes = h.line.pushes.lock().unwrap();
         assert_eq!(pushes.len(), 1);
         assert_eq!(pushes[0].1.len(), 1);
+        match &pushes[0].1[0] {
+            LineMessage::Flex { quick_reply, .. } => {
+                assert_eq!(quick_reply, &Some(vec!["กลับมาแล้ว".to_string()]));
+            }
+            LineMessage::Text { .. } => panic!("expected the character bubble"),
+        }
         assert_eq!(h.last_status(), Some(JobStatus::Completed));
     }
 
