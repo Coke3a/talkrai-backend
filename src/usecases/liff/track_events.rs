@@ -119,10 +119,9 @@ impl TrackEventsUseCase {
 mod tests {
     use super::*;
     use crate::domain::entities::User;
-    use crate::domain::repositories::{ReengagementTarget, RepoError};
+    use crate::domain::repositories::RepoError;
     use crate::domain::value_objects::{UserId, UserStatus};
     use async_trait::async_trait;
-    use chrono::NaiveDate;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
@@ -172,17 +171,6 @@ mod tests {
             Ok(())
         }
         async fn update(&self, _: &User) -> Result<(), RepoError> {
-            Ok(())
-        }
-        async fn find_reengagement_targets(
-            &self,
-            _: NaiveDate,
-            _: i64,
-            _: i64,
-        ) -> Result<Vec<ReengagementTarget>, RepoError> {
-            Ok(vec![])
-        }
-        async fn mark_reminded(&self, _: &[UserId], _: NaiveDate) -> Result<(), RepoError> {
             Ok(())
         }
     }

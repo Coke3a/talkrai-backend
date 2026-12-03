@@ -196,9 +196,10 @@ pub async fn start(config: Arc<DotEnvyConfig>, db_pool: Arc<PgPool>) -> Result<(
     ));
 
     let enqueue_reengagement_usecase = Arc::new(EnqueueReengagementRemindersUseCase::new(
-        Arc::clone(&repos.user_repo),
+        Arc::clone(&repos.reengagement_repo),
         Arc::clone(&repos.job_repo),
         Arc::clone(&config_repo),
+        Arc::clone(&line_client),
     ));
 
     let track_events_usecase = Arc::new(TrackEventsUseCase::new(

@@ -42,10 +42,10 @@ impl AcceptTermsUseCase {
 mod tests {
     use super::*;
     use crate::domain::entities::User;
-    use crate::domain::repositories::{ReengagementTarget, RepoError};
+    use crate::domain::repositories::RepoError;
     use crate::domain::value_objects::{UserId, UserStatus};
     use async_trait::async_trait;
-    use chrono::{NaiveDate, Utc};
+    use chrono::Utc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
@@ -103,17 +103,6 @@ mod tests {
         async fn update(&self, user: &User) -> Result<(), RepoError> {
             self.update_count.fetch_add(1, Ordering::SeqCst);
             *self.last_update_accepted.lock().unwrap() = Some(user.has_accepted_terms());
-            Ok(())
-        }
-        async fn find_reengagement_targets(
-            &self,
-            _: NaiveDate,
-            _: i64,
-            _: i64,
-        ) -> Result<Vec<ReengagementTarget>, RepoError> {
-            Ok(vec![])
-        }
-        async fn mark_reminded(&self, _: &[UserId], _: NaiveDate) -> Result<(), RepoError> {
             Ok(())
         }
     }

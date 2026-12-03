@@ -16,10 +16,11 @@ pub fn router() -> Router<AppState> {
 struct DailyReengagementResponse {
     enqueued: usize,
     capped: bool,
+    quota_skipped: bool,
 }
 
-/// Idempotent daily trigger for the external scheduler. Enqueues one reminder job per eligible
-/// user and marks them reminded; a second call the same day enqueues zero.
+/// Daily trigger for the external scheduler. Enqueues one reminder job per eligible story, capped
+/// by the remaining LINE push quota; the sender's per-day reservation keeps repeat calls safe.
 async fn daily_reengagement_handler(
     State(state): State<AppState>,
     _auth: InternalAuth,
@@ -29,5 +30,6 @@ async fn daily_reengagement_handler(
     Ok(Json(DailyReengagementResponse {
         enqueued: result.enqueued,
         capped: result.capped,
+        quota_skipped: result.quota_skipped,
     }))
 }
