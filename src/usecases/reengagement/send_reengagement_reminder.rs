@@ -14,9 +14,11 @@ use crate::domain::services::line_client::{LineClient, LineMessage};
 use crate::domain::services::reengagement::{
     fallback_nudge, gift_offer, thai_deadline_label, turns_after_claim, validate_nudge, NudgeStage,
 };
-use crate::domain::value_objects::{JobId, SessionId};
+use crate::domain::value_objects::{CheckInConfig, JobId, SessionId};
 use crate::infra::clock::bangkok_today;
-use crate::infra::line::retention_flex::{build_comeback_gift_flex, comeback_gift_alt};
+use crate::infra::line::retention_flex::{
+    build_comeback_gift_flex, build_comeback_receipt_flex, comeback_gift_alt, comeback_receipt_alt,
+};
 use crate::infra::line::roleplay_flex::truncate_alt_text;
 use crate::infra::line::shared_delivery::reply_bubble;
 use crate::usecases::reengagement::nudge_prompt::{
@@ -33,6 +35,8 @@ const DEFAULT_MAX_TOKENS: u32 = 600;
 const MAX_GENERATION_ATTEMPTS: u32 = 2;
 const RECENT_MESSAGES: i64 = 8;
 const QUICK_REPLY_TEXT: &str = "กลับมาแล้ว";
+const PREVIEW_CHECKIN_CURVE_KEY: &str = "daily_checkin_weekly_credits";
+const PREVIEW_STREAK: i32 = 2;
 
 pub struct SendReengagementReminderInput {
     pub job_id: JobId,
@@ -205,8 +209,9 @@ impl SendReengagementReminderUseCase {
     }
 
     /// Owner preview: composes the nudge as a zero-credit user would get it (gift card included)
-    /// and pushes it to `to_line_user_id`. Nothing is reserved or recorded, so it uses a plain
-    /// push without a retry key.
+    /// and pushes it to `to_line_user_id`, preceded by a sample of the receipt card a claiming
+    /// reply would show (day-2 check-in, balance 0 before). Nothing is reserved or recorded, so
+    /// it uses a plain push without a retry key.
     pub async fn preview(
         &self,
         session_id: &SessionId,
@@ -216,7 +221,27 @@ impl SendReengagementReminderUseCase {
         let bonus = self
             .config_or("comeback_bonus_credits", DEFAULT_BONUS_CREDITS)
             .await?;
-        let composed = self.compose(session_id, stage, bonus, 0).await?;
+        let curve = self.config_repo.get(PREVIEW_CHECKIN_CURVE_KEY).await?;
+        let check_in = CheckInConfig::from_config_value(curve.as_deref());
+        let daily = check_in.credits_for_streak(PREVIEW_STREAK);
+        let receipt = LineMessage::Flex {
+            alt_text: comeback_receipt_alt(bonus),
+            contents: build_comeback_receipt_flex(
+                &check_in.weekly_credits,
+                PREVIEW_STREAK,
+                daily,
+                bonus,
+                0,
+                daily + bonus,
+            ),
+            sender_name: String::new(),
+            sender_icon_url: String::new(),
+            quick_reply: None,
+        };
+
+        let mut composed = self.compose(session_id, stage, bonus, 0).await?;
+        // Receipt first so the quick reply stays on the last message (at most 3 of LINE's 5).
+        composed.messages.insert(0, receipt);
         self.line_client
             .push_messages(to_line_user_id, composed.messages.clone())
             .await?;
@@ -324,9 +349,35 @@ impl SendReengagementReminderUseCase {
             return Err(UsecaseError::from(e));
         }
 
-        self.reengagement_repo
+        // The push already reached the user, so the reservation must not stay open: until
+        // complete_send lands, the gift they saw cannot be claimed and the nudge is missing from
+        // the story history.
+        if let Err(first) = self
+            .reengagement_repo
             .complete_send(send_id, session_id, &content, used_fallback)
-            .await?;
+            .await
+        {
+            tracing::warn!(
+                job_id = %job.id().as_uuid(),
+                send_id = %send_id,
+                error = %first,
+                "Recording pushed re-engagement nudge failed; retrying once"
+            );
+            if let Err(e) = self
+                .reengagement_repo
+                .complete_send(send_id, session_id, &content, used_fallback)
+                .await
+            {
+                tracing::error!(
+                    job_id = %job.id().as_uuid(),
+                    send_id = %send_id,
+                    stage = stage.as_i16(),
+                    error = %e,
+                    "Re-engagement nudge pushed but not recorded"
+                );
+                return Err(UsecaseError::from(e));
+            }
+        }
 
         tracing::info!(
             job_id = %job.id().as_uuid(),
@@ -567,6 +618,9 @@ mod tests {
         state: Option<SendState>,
         reservation: Option<Uuid>,
         reserve_calls: Mutex<u32>,
+        /// How many complete_send calls fail before one succeeds.
+        complete_failures: Mutex<u32>,
+        complete_calls: Mutex<u32>,
         completed: Mutex<Vec<(Uuid, String, bool)>>,
         released: Mutex<Vec<Uuid>>,
     }
@@ -607,6 +661,14 @@ mod tests {
             content: &str,
             used_fallback: bool,
         ) -> Result<(), RepoError> {
+            *self.complete_calls.lock().unwrap() += 1;
+            {
+                let mut failures = self.complete_failures.lock().unwrap();
+                if *failures > 0 {
+                    *failures -= 1;
+                    return Err(RepoError::NotFound("complete_send failed".into()));
+                }
+            }
             self.completed
                 .lock()
                 .unwrap()
@@ -824,6 +886,7 @@ mod tests {
         reservation: Option<Uuid>,
         replies: Vec<Vec<ResponseBlock>>,
         push_fails: bool,
+        complete_failures: u32,
         job_without_session: bool,
     }
 
@@ -855,6 +918,8 @@ mod tests {
                 state: setup.state,
                 reservation: setup.reservation,
                 reserve_calls: Mutex::new(0),
+                complete_failures: Mutex::new(setup.complete_failures),
+                complete_calls: Mutex::new(0),
                 completed: Mutex::new(Vec::new()),
                 released: Mutex::new(Vec::new()),
             });
@@ -1103,6 +1168,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn complete_send_retried_once_after_push() {
+        let send_id = Uuid::new_v4();
+        let h = Harness::new(Setup {
+            state: Some(quiet_since(1, 0)),
+            reservation: Some(send_id),
+            replies: vec![valid_reply()],
+            complete_failures: 1,
+            ..Default::default()
+        });
+
+        h.run().await.unwrap();
+
+        assert_eq!(h.line.pushes.lock().unwrap().len(), 1, "exactly one push");
+        assert_eq!(*h.sends.complete_calls.lock().unwrap(), 2);
+        assert_eq!(h.sends.completed.lock().unwrap().len(), 1);
+        assert!(h.sends.released.lock().unwrap().is_empty());
+        assert_eq!(h.last_status(), Some(JobStatus::Completed));
+    }
+
+    #[tokio::test]
+    async fn complete_send_failing_twice_fails_job_without_release() {
+        let send_id = Uuid::new_v4();
+        let h = Harness::new(Setup {
+            state: Some(quiet_since(1, 0)),
+            reservation: Some(send_id),
+            replies: vec![valid_reply()],
+            complete_failures: 2,
+            ..Default::default()
+        });
+
+        assert!(h.run().await.is_err());
+
+        assert_eq!(h.line.pushes.lock().unwrap().len(), 1, "never re-pushed");
+        assert_eq!(*h.sends.complete_calls.lock().unwrap(), 2);
+        assert!(h.sends.completed.lock().unwrap().is_empty());
+        assert!(h.sends.released.lock().unwrap().is_empty());
+        assert_eq!(h.last_status(), Some(JobStatus::Failed));
+    }
+
+    #[tokio::test]
     async fn preview_pushes_gift_to_owner_and_records_nothing() {
         let h = Harness::new(Setup {
             replies: vec![valid_reply()],
@@ -1116,12 +1221,37 @@ mod tests {
             .unwrap();
 
         assert!(!composed.used_fallback);
-        assert_eq!(composed.messages.len(), 2);
+        assert_eq!(composed.messages.len(), 3);
         let pushes = h.line.pushes.lock().unwrap();
         assert_eq!(pushes.len(), 1);
         assert_eq!(pushes[0].0, "U-owner");
-        assert_eq!(pushes[0].1.len(), 2);
         assert_eq!(pushes[0].2, None);
+        let messages = &pushes[0].1;
+        assert_eq!(messages.len(), 3);
+        // Sample receipt first: default curve, day-2 check-in (+3), 0 → 3 + 8.
+        assert_eq!(alt(&messages[0]), "ได้รับของขวัญต้อนรับกลับ +8 เครดิต");
+        match &messages[0] {
+            LineMessage::Flex {
+                contents,
+                sender_name,
+                quick_reply,
+                ..
+            } => {
+                assert_eq!(sender_name, "");
+                assert_eq!(quick_reply, &None);
+                let rendered = serde_json::to_string(contents).unwrap();
+                assert!(rendered.contains("เช็กอินวันที่ 2"));
+                assert!(rendered.contains("0 → 11"));
+            }
+            LineMessage::Text { .. } => panic!("expected the receipt card"),
+        }
+        assert!(alt(&messages[2]).contains("+8 เครดิต"));
+        match &messages[2] {
+            LineMessage::Flex { quick_reply, .. } => {
+                assert_eq!(quick_reply, &Some(vec!["กลับมาแล้ว".to_string()]));
+            }
+            LineMessage::Text { .. } => panic!("expected the gift card"),
+        }
         assert_eq!(*h.sends.reserve_calls.lock().unwrap(), 0);
         assert!(h.sends.completed.lock().unwrap().is_empty());
         assert!(h.jobs.statuses.lock().unwrap().is_empty());

@@ -59,7 +59,7 @@ BEGIN
  END IF;
  -- Comeback gift: only a LINE turn claims it (the nudge was a LINE message); credit_grants keyed by the send id keeps it once-only.
  IF p_origin='line' THEN
-  SELECT * INTO rs FROM reengagement_sends WHERE user_id=p_user AND bonus_credits>0 AND bonus_granted_at IS NULL AND delivered_at IS NOT NULL AND delivered_at>now()-make_interval(hours=>coalesce((SELECT value::int FROM app_config WHERE key='comeback_claim_hours'),48)) ORDER BY delivered_at DESC LIMIT 1 FOR UPDATE;
+  SELECT * INTO rs FROM reengagement_sends WHERE user_id=p_user AND bonus_credits>0 AND bonus_granted_at IS NULL AND delivered_at IS NOT NULL AND delivered_at>now()-make_interval(hours=>coalesce((SELECT value::int FROM app_config WHERE key='comeback_claim_hours'),48)) AND NOT EXISTS(SELECT 1 FROM credit_grants g WHERE g.user_id=p_user AND g.grant_kind='comeback' AND g.created_at>now()-make_interval(days=>coalesce((SELECT value::int FROM app_config WHERE key='comeback_cooldown_days'),7))) ORDER BY delivered_at DESC LIMIT 1 FOR UPDATE;
   IF FOUND THEN
    INSERT INTO credit_grants(user_id,grant_kind,period_key,amount) VALUES(p_user,'comeback',rs.id::text,rs.bonus_credits) ON CONFLICT DO NOTHING;
    GET DIAGNOSTICS added=ROW_COUNT;

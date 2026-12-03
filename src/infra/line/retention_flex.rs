@@ -292,7 +292,7 @@ pub fn build_comeback_receipt_flex(
     contents.push(json!({ "type": "box", "layout": "horizontal", "margin": "lg", "spacing": "xs", "contents": cells }));
     contents.push(json!({ "type": "separator", "margin": "lg", "color": INK_700 }));
     contents.push(receipt_row(
-        "เครดิตตอนนี้",
+        "เครดิตหลังรับ",
         format!("{} → {}", before, after),
     ));
 
@@ -352,7 +352,7 @@ mod tests {
         assert!(rendered.contains("+8"));
         assert!(rendered.contains("เช็กอินวันที่ 2"));
         assert!(rendered.contains("+3"));
-        assert!(rendered.contains("เครดิตตอนนี้"));
+        assert!(rendered.contains("เครดิตหลังรับ"));
         assert!(rendered.contains("0 → 11"));
     }
 

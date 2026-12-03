@@ -251,6 +251,7 @@ impl JobRepository for JobPostgres {
 
         let count: i64 = jobs::table
             .filter(jobs::session_id.eq(session_id.as_uuid()))
+            .filter(jobs::mode.eq(JobMode::RoleplayMessage.as_str()))
             .filter(jobs::status.eq_any(&["pending", "processing"]))
             .count()
             .get_result(&mut conn)
