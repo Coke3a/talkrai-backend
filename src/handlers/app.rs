@@ -79,6 +79,7 @@ pub struct AppState {
     pub get_payment_status_usecase: Arc<GetPaymentStatusUseCase>,
     pub process_beam_webhook_usecase: Arc<ProcessBeamWebhookUseCase>,
     pub enqueue_reengagement_usecase: Arc<EnqueueReengagementRemindersUseCase>,
+    pub reengagement_send_usecase: Arc<SendReengagementReminderUseCase>,
     pub track_events_usecase: Arc<TrackEventsUseCase>,
 }
 
@@ -202,6 +203,18 @@ pub async fn start(config: Arc<DotEnvyConfig>, db_pool: Arc<PgPool>) -> Result<(
         Arc::clone(&line_client),
     ));
 
+    let reengagement_send_usecase = Arc::new(SendReengagementReminderUseCase::new(
+        Arc::clone(&repos.job_repo),
+        Arc::clone(&repos.session_repo),
+        Arc::clone(&repos.character_repo),
+        Arc::clone(&repos.scene_repo),
+        Arc::clone(&repos.message_repo),
+        Arc::clone(&repos.reengagement_repo),
+        Arc::clone(&ai_client),
+        Arc::clone(&config_repo),
+        Arc::clone(&line_client),
+    ));
+
     let track_events_usecase = Arc::new(TrackEventsUseCase::new(
         Arc::clone(&repos.user_repo),
         Arc::clone(&repos.analytics_event_repo),
@@ -230,6 +243,7 @@ pub async fn start(config: Arc<DotEnvyConfig>, db_pool: Arc<PgPool>) -> Result<(
         get_payment_status_usecase,
         process_beam_webhook_usecase,
         enqueue_reengagement_usecase,
+        reengagement_send_usecase: Arc::clone(&reengagement_send_usecase),
         track_events_usecase,
     };
 
@@ -242,6 +256,7 @@ pub async fn start(config: Arc<DotEnvyConfig>, db_pool: Arc<PgPool>) -> Result<(
         &ai_client,
         &config_repo,
         &config,
+        reengagement_send_usecase,
         job_sender,
         job_receiver,
         cancel.clone(),
@@ -359,6 +374,7 @@ fn spawn_background_tasks(
     ai_client: &Arc<dyn AiClient>,
     config_repo: &Arc<dyn AppConfigRepository>,
     config: &DotEnvyConfig,
+    reengagement_send_usecase: Arc<SendReengagementReminderUseCase>,
     job_sender: mpsc::Sender<JobId>,
     job_receiver: mpsc::Receiver<JobId>,
     cancel: CancellationToken,
@@ -382,18 +398,6 @@ fn spawn_background_tasks(
         Arc::clone(config_repo),
         check_in_usecase,
         config.line.liff_base_url.clone(),
-    ));
-
-    let reengagement_send_usecase = Arc::new(SendReengagementReminderUseCase::new(
-        Arc::clone(&repos.job_repo),
-        Arc::clone(&repos.session_repo),
-        Arc::clone(&repos.character_repo),
-        Arc::clone(&repos.scene_repo),
-        Arc::clone(&repos.message_repo),
-        Arc::clone(&repos.reengagement_repo),
-        Arc::clone(ai_client),
-        Arc::clone(config_repo),
-        Arc::clone(line_client),
     ));
 
     let dispatcher = Arc::new(
