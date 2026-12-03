@@ -24,6 +24,15 @@ pub trait LineClient: Send + Sync {
         self.push_messages(line_user_id, messages).await
     }
 
+    /// Remaining push messages this month (`i64::MAX` when the plan is unlimited).
+    /// Default fails closed so fakes and callers treat "unknown" as "do not send".
+    async fn remaining_push_quota(&self) -> Result<i64, LineClientError> {
+        Err(LineClientError::ApiError {
+            status: 501,
+            message: "quota not supported".into(),
+        })
+    }
+
     /// Get LINE user profile
     async fn get_profile(&self, line_user_id: &str) -> Result<LineProfile, LineClientError>;
 

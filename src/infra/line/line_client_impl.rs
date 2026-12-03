@@ -17,6 +17,8 @@ const LINE_API_LOADING: &str = "https://api.line.me/v2/bot/chat/loading/start";
 const LINE_API_PROFILE: &str = "https://api.line.me/v2/bot/profile";
 const LINE_API_USER_PROFILE: &str = "https://api.line.me/v2/profile";
 const LINE_API_TOKEN_VERIFY: &str = "https://api.line.me/oauth2/v2.1/verify";
+const LINE_API_QUOTA: &str = "https://api.line.me/v2/bot/message/quota";
+const LINE_API_QUOTA_CONSUMPTION: &str = "https://api.line.me/v2/bot/message/quota/consumption";
 
 /// Retry delays for transient errors (408, 429, 500).
 const RETRY_DELAYS_MS: &[u64] = &[500, 1500];
@@ -246,6 +248,46 @@ impl LineClientImpl {
     /// Returns true if the status code is transient and worth retrying.
     fn is_retryable(status: u16) -> bool {
         matches!(status, 408 | 429 | 500)
+    }
+
+    async fn get_json(&self, url: &str) -> Result<Value, LineClientError> {
+        let response = self
+            .http
+            .get(url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| LineClientError::NetworkError(e.into()))?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let message = response
+                .text()
+                .await
+                .unwrap_or_else(|_| "Failed to read error body".into());
+            tracing::warn!(status, url, response_body = %message, "LINE quota request failed");
+            return Err(LineClientError::ApiError { status, message });
+        }
+
+        response
+            .json()
+            .await
+            .map_err(|e| LineClientError::NetworkError(e.into()))
+    }
+}
+
+/// Remaining push quota from LINE's quota + consumption payloads.
+/// `limited` => `value - totalUsage` (never negative); `none` => unlimited;
+/// anything unrecognised => `None` so callers fail closed.
+pub(crate) fn remaining_from(quota: &Value, consumption: &Value) -> Option<i64> {
+    match quota.get("type")?.as_str()? {
+        "none" => Some(i64::MAX),
+        "limited" => {
+            let limit = quota.get("value")?.as_i64()?;
+            let used = consumption.get("totalUsage")?.as_i64()?;
+            Some(limit.saturating_sub(used).max(0))
+        }
+        _ => None,
     }
 }
 
@@ -534,6 +576,15 @@ impl LineClient for LineClientImpl {
         })
     }
 
+    async fn remaining_push_quota(&self) -> Result<i64, LineClientError> {
+        let quota = self.get_json(LINE_API_QUOTA).await?;
+        let consumption = self.get_json(LINE_API_QUOTA_CONSUMPTION).await?;
+        remaining_from(&quota, &consumption).ok_or_else(|| LineClientError::ApiError {
+            status: 502,
+            message: "unrecognised quota response".into(),
+        })
+    }
+
     async fn link_rich_menu(
         &self,
         line_user_id: &str,
@@ -605,6 +656,32 @@ impl LineClient for LineClientImpl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remaining_from_cases() {
+        let used = json!({"totalUsage": 8});
+        assert_eq!(
+            remaining_from(&json!({"type": "limited", "value": 300}), &used),
+            Some(292)
+        );
+        assert_eq!(
+            remaining_from(&json!({"type": "none"}), &json!({})),
+            Some(i64::MAX)
+        );
+        assert_eq!(remaining_from(&json!({"type": "weird"}), &used), None);
+        assert_eq!(remaining_from(&json!({}), &used), None);
+        assert_eq!(
+            remaining_from(&json!({"type": "limited", "value": 300}), &json!({})),
+            None
+        );
+        assert_eq!(
+            remaining_from(
+                &json!({"type": "limited", "value": 300}),
+                &json!({"totalUsage": 350})
+            ),
+            Some(0)
+        );
+    }
 
     #[test]
     fn sender_omitted_when_name_and_icon_empty() {
