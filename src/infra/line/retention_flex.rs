@@ -238,7 +238,7 @@ pub fn build_comeback_gift_flex(
             "spacing": "sm",
             "contents": [
                 { "type": "button", "style": "primary", "color": LINE_GREEN, "height": "sm",
-                  "action": { "type": "message", "label": "รับของขวัญ แล้วคุยต่อ", "text": "กลับมาแล้ว" } },
+                  "action": { "type": "message", "label": "รับของขวัญแล้วคุยต่อ", "text": "กลับมาแล้ว" } },
                 { "type": "text", "text": format!("รับได้ถึง {}", deadline_label), "color": BONE_FAINT, "size": "xs", "align": "center", "wrap": true }
             ]
         }
@@ -324,7 +324,9 @@ mod tests {
         assert_eq!(button["color"], LINE_GREEN);
         assert_eq!(button["action"]["type"], "message");
         assert_eq!(button["action"]["text"], "กลับมาแล้ว");
-        assert_eq!(button["action"]["label"], "รับของขวัญ แล้วคุยต่อ");
+        assert_eq!(button["action"]["label"], "รับของขวัญแล้วคุยต่อ");
+        // LINE rejects action labels longer than 20 characters.
+        assert!(button["action"]["label"].as_str().expect("label").chars().count() <= 20);
         let rendered = serde_json::to_string(&v).expect("serialize");
         assert!(rendered.contains("🎁 ลุคฝากของขวัญไว้ให้คุณ"));
         assert!(rendered.contains("+8 เครดิต"));
