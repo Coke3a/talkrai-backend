@@ -41,6 +41,8 @@ pub enum NudgeRejection {
     Length(usize),
     Banned(&'static str),
     ForeignScript,
+    /// A Thai mark stacked on itself or two tone marks in a row (model output glitch).
+    GarbledThai,
 }
 
 const MIN_LEN: usize = 60;
@@ -48,9 +50,10 @@ const MAX_LEN: usize = 400;
 
 /// Guilt-trip, product-speak and meta words a generated nudge must never contain.
 /// Matching is case-sensitive plain substring.
-const BANNED: [&str; 21] = [
+const BANNED: [&str; 22] = [
     "เครดิต",
-    "ข้อความฟรี",
+    "ข้อความ",
+    "ฟรี",
     "แอป",
     "AI",
     "LINE",
@@ -58,12 +61,12 @@ const BANNED: [&str; 21] = [
     "รอทั้งวัน",
     "ทิ้งกัน",
     "หายไปไหน",
+    "หายไปเลย",
     "เหงา",
     "ไม่ได้คุยกันนาน",
     "คิดถึง",
     "user",
     "ผู้เล่น",
-    "ส่งข้อความ",
     "เมื่อกี้",
     "เมื่อครู่",
     "แนบรูป",
@@ -86,11 +89,15 @@ pub fn validate_nudge(raw: &str) -> Result<String, NudgeRejection> {
         return Err(NudgeRejection::Banned("ดีใจ…กลับมา"));
     }
 
-    let foreign = text.chars().any(|c| {
-        ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
-    });
+    let foreign = text
+        .chars()
+        .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c));
     if foreign {
         return Err(NudgeRejection::ForeignScript);
+    }
+
+    if has_garbled_thai(&text) {
+        return Err(NudgeRejection::GarbledThai);
     }
 
     if !text.starts_with('*') {
@@ -103,6 +110,25 @@ pub fn validate_nudge(raw: &str) -> Result<String, NudgeRejection> {
     }
 
     Ok(text)
+}
+
+fn is_thai_combining_mark(c: char) -> bool {
+    c == '\u{0E31}'
+        || ('\u{0E34}'..='\u{0E3A}').contains(&c)
+        || ('\u{0E47}'..='\u{0E4E}').contains(&c)
+}
+
+fn is_thai_tone_mark(c: char) -> bool {
+    ('\u{0E48}'..='\u{0E4B}').contains(&c)
+}
+
+/// Seen in model output as "นั้่่ง" / "ยัังไม่": the same mark twice, or two tone marks, in a row.
+fn has_garbled_thai(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.windows(2).any(|w| {
+        (is_thai_combining_mark(w[0]) && w[0] == w[1])
+            || (is_thai_tone_mark(w[0]) && is_thai_tone_mark(w[1]))
+    })
 }
 
 /// Bonus credits to offer with a nudge, or 0 when the user is not eligible.
@@ -132,7 +158,17 @@ pub fn turns_after_claim(available: i32, bonus: i32) -> i32 {
 
 const WEEKDAYS: [&str; 7] = ["จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."];
 const MONTHS: [&str; 12] = [
-    "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.",
+    "ม.ค.",
+    "ก.พ.",
+    "มี.ค.",
+    "เม.ย.",
+    "พ.ค.",
+    "มิ.ย.",
+    "ก.ค.",
+    "ส.ค.",
+    "ก.ย.",
+    "ต.ค.",
+    "พ.ย.",
     "ธ.ค.",
 ];
 
@@ -152,15 +188,15 @@ pub fn thai_deadline_label(at: DateTime<Utc>) -> String {
 /// Static nudge used when the model output is missing or rejected.
 pub fn fallback_nudge(stage: NudgeStage, name: &str) -> String {
     match stage {
-        NudgeStage::OneDay => format!(
-            "*{name}เงยหน้าขึ้น รอยยิ้มบางๆ ปรากฏที่มุมปาก*\nเรื่องเมื่อวานยังค้างอยู่ตรงนี้นะ อยากคุยต่อไหม?"
-        ),
-        NudgeStage::ThreeDays => format!(
-            "*{name}นึกถึงเรื่องที่เราคุยกันค้างไว้*\nช่วงนี้เป็นยังไงบ้าง ว่างเมื่อไหร่มาคุยต่อกันนะ"
-        ),
-        NudgeStage::SevenDays => format!(
-            "*{name}ยิ้มบางๆ แล้วเงยหน้าขึ้นมอง*\nวันไหนอยากกลับมาคุยต่อ ก็มาได้เสมอนะ ไม่ต้องรีบเลย"
-        ),
+        NudgeStage::OneDay => {
+            format!("*{name}เงยหน้าขึ้น รอยยิ้มบางๆ ปรากฏที่มุมปาก*\nเรื่องเมื่อวานยังค้างอยู่ตรงนี้นะ อยากคุยต่อไหม?")
+        }
+        NudgeStage::ThreeDays => {
+            format!("*{name}นึกถึงเรื่องที่เราคุยกันค้างไว้*\nช่วงนี้เป็นยังไงบ้าง ว่างเมื่อไหร่มาคุยต่อกันนะ")
+        }
+        NudgeStage::SevenDays => {
+            format!("*{name}ยิ้มบางๆ แล้วเงยหน้าขึ้นมอง*\nวันไหนอยากกลับมาคุยต่อ ก็มาได้เสมอนะ ไม่ต้องรีบเลย")
+        }
     }
 }
 
@@ -201,10 +237,7 @@ mod tests {
 
     #[test]
     fn validate_nudge_rejects_guilt() {
-        assert_eq!(
-            validate_nudge("คิดถึง"),
-            Err(NudgeRejection::Banned("คิดถึง"))
-        );
+        assert_eq!(validate_nudge("คิดถึง"), Err(NudgeRejection::Banned("คิดถึง")));
     }
 
     #[test]
@@ -242,12 +275,57 @@ mod tests {
     }
 
     #[test]
+    fn validate_nudge_rejects_product_talk() {
+        let raw = "*ทะเลนั่งจิ้มน้ำด้วยเท้า* คุณเคยบอกว่าจะกลับมาช่วงฟรีวันละ 25 ครั้ง วันนี้มีเวลาว่างไหมคะ? ช่วยเลือกให้หน่อยนะ";
+        assert_eq!(validate_nudge(raw), Err(NudgeRejection::Banned("ฟรี")));
+
+        let raw = "*ทะเลยิ้มเบาๆ* สัปดาห์ก่อนคุณบอกว่า 25 ข้อความต่อวันมันหนักเกินไปใช่ไหม วันนี้อยู่สบายดีไหมคะ?";
+        assert_eq!(validate_nudge(raw), Err(NudgeRejection::Banned("ข้อความ")));
+    }
+
+    #[test]
+    fn validate_nudge_rejects_disappeared() {
+        let raw = "*ไคร์เงยหน้าจากกองเอกสาร* เมื่อวานถามผมเรื่องแบบฝึกหัด แล้วหายไปเลยนะ เธอทำเสร็จแล้วเหรอ หรือติดตรงไหนอยู่?";
+        assert_eq!(validate_nudge(raw), Err(NudgeRejection::Banned("หายไปเลย")));
+    }
+
+    #[test]
+    fn validate_nudge_rejects_garbled_thai() {
+        let stacked_tones =
+            "*พีทหยุดอยู่หน้าประตูครัว* เฮียนึกถึงกลิ่นข้าวต้มปลากุ่่งนั้่่งอยู่เลยนะ วันไหนว่างก็มาคุยกันต่อนะครับ 555";
+        assert_eq!(
+            validate_nudge(stacked_tones),
+            Err(NudgeRejection::GarbledThai)
+        );
+
+        let doubled_vowel =
+            "*ธามวางแก้วลงบนเคาน์เตอร์เบาๆ* คืนนั้น... เพลงยัังไม่จบเลยนะ ถ้าวันไหนอยากฟังเพลงช้าต่อก็มาได้นะครับ";
+        assert_eq!(
+            validate_nudge(doubled_vowel),
+            Err(NudgeRejection::GarbledThai)
+        );
+    }
+
+    #[test]
+    fn validate_nudge_allows_vowel_plus_tone() {
+        // ที่ / นี้ / เรื่อง: an upper vowel followed by one tone mark is normal Thai.
+        let raw = "*ลุควางแก้วลงเบาๆ* เรื่องที่คุยกันคืนนั้นยังอยู่ในหัวผมนะครับ คืนนี้อยากเริ่มจากเครื่องดื่มแก้วไหนดีครับ?";
+        assert!(validate_nudge(raw).is_ok());
+    }
+
+    #[test]
     fn gift_offer_rules() {
         let now = at("2026-12-03T13:00:00Z");
         assert_eq!(gift_offer(3, None, now, 4, 8, 7), 8);
         assert_eq!(gift_offer(4, None, now, 4, 8, 7), 0);
-        assert_eq!(gift_offer(3, Some(now - Duration::days(6)), now, 4, 8, 7), 0);
-        assert_eq!(gift_offer(3, Some(now - Duration::days(7)), now, 4, 8, 7), 8);
+        assert_eq!(
+            gift_offer(3, Some(now - Duration::days(6)), now, 4, 8, 7),
+            0
+        );
+        assert_eq!(
+            gift_offer(3, Some(now - Duration::days(7)), now, 4, 8, 7),
+            8
+        );
     }
 
     #[test]

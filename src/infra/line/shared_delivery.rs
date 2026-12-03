@@ -325,8 +325,15 @@ mod tests {
         let grants = json!({"daily":0,"streak":null,"comeback":8,"available_after":13});
         let (_, _, rendered) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 4, 1));
         assert!(rendered.contains("5 → 13"), "{rendered}");
-        assert!(!rendered.contains("เช็กอินวันที่"), "no check-in row when daily is 0");
-        assert_eq!(rendered.matches('✓').count(), 3, "calendar on day 4 of the week");
+        assert!(
+            !rendered.contains("เช็กอินวันที่"),
+            "no check-in row when daily is 0"
+        );
+        assert_eq!(
+            rendered.matches('✓').count(),
+            3,
+            "calendar on day 4 of the week"
+        );
         // A user with no streak yet still gets a valid day-1 calendar.
         let (_, _, rendered) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 0, 1));
         assert_eq!(rendered.matches('✓').count(), 0);

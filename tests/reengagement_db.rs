@@ -132,7 +132,10 @@ fn mine(targets: Vec<NudgeTarget>, stories: &[&Story]) -> Vec<Uuid> {
 }
 
 fn ids(story: &Story) -> (UserId, SessionId) {
-    (UserId::from_uuid(story.user), SessionId::from_uuid(story.session))
+    (
+        UserId::from_uuid(story.user),
+        SessionId::from_uuid(story.session),
+    )
 }
 
 #[tokio::test]
@@ -224,7 +227,10 @@ async fn reserve_send_is_once_per_day() {
     );
     // Cooldown 0 blocks no earlier day, so only the same-day rule can exclude this user.
     let found = mine(repo.find_targets(today, 0, 100_000).await.unwrap(), &[&s]);
-    assert!(found.is_empty(), "today's reservation also removes the user from today's targets");
+    assert!(
+        found.is_empty(),
+        "today's reservation also removes the user from today's targets"
+    );
 }
 
 #[tokio::test]
@@ -281,7 +287,11 @@ async fn complete_send_appends_history() {
         .await
         .unwrap();
     assert_eq!(
-        (counters.message_count, counters.context_version, counters.messages),
+        (
+            counters.message_count,
+            counters.context_version,
+            counters.messages
+        ),
         (5, 3, 3),
         "a pending turn must not go stale: counters untouched, one nudge appended"
     );

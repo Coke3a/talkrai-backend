@@ -291,10 +291,7 @@ pub fn build_comeback_receipt_flex(
     contents.push(json!({ "type": "separator", "margin": "lg", "color": INK_700 }));
     contents.push(json!({ "type": "box", "layout": "horizontal", "margin": "lg", "spacing": "xs", "contents": cells }));
     contents.push(json!({ "type": "separator", "margin": "lg", "color": INK_700 }));
-    contents.push(receipt_row(
-        "เครดิตหลังรับ",
-        format!("{} → {}", before, after),
-    ));
+    contents.push(receipt_row("เครดิตหลังรับ", format!("{} → {}", before, after)));
 
     json!({
         "type": "bubble",
@@ -326,7 +323,14 @@ mod tests {
         assert_eq!(button["action"]["text"], "กลับมาแล้ว");
         assert_eq!(button["action"]["label"], "รับของขวัญแล้วคุยต่อ");
         // LINE rejects action labels longer than 20 characters.
-        assert!(button["action"]["label"].as_str().expect("label").chars().count() <= 20);
+        assert!(
+            button["action"]["label"]
+                .as_str()
+                .expect("label")
+                .chars()
+                .count()
+                <= 20
+        );
         let rendered = serde_json::to_string(&v).expect("serialize");
         assert!(rendered.contains("🎁 ลุคฝากของขวัญไว้ให้คุณ"));
         assert!(rendered.contains("+8 เครดิต"));
@@ -336,10 +340,7 @@ mod tests {
 
     #[test]
     fn comeback_alt_texts() {
-        assert_eq!(
-            comeback_gift_alt("ลุค", 8),
-            "ลุคฝากของขวัญไว้ให้คุณ +8 เครดิต"
-        );
+        assert_eq!(comeback_gift_alt("ลุค", 8), "ลุคฝากของขวัญไว้ให้คุณ +8 เครดิต");
         assert_eq!(comeback_receipt_alt(8), "ได้รับของขวัญต้อนรับกลับ +8 เครดิต");
     }
 
