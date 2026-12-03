@@ -16,6 +16,6 @@ pub async fn ensure_ready(pool: &PgPool) -> anyhow::Result<()> {
     let row = sql_query("SELECT public.talkrai_schema_version() AS version")
         .get_result::<SchemaVersion>(&mut conn)
         .await?;
-    anyhow::ensure!(row.version == 24, "Apply migration 024 before deployment");
+    anyhow::ensure!(row.version == 25, "Apply migration 025 before deployment");
     Ok(())
 }
