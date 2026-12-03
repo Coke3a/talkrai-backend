@@ -2,12 +2,15 @@
 #![allow(clippy::redundant_field_names)]
 
 use crate::{
-    domain::services::line_client::{LineClient, LineMessage},
+    domain::{
+        services::line_client::{LineClient, LineMessage},
+        value_objects::CheckInConfig,
+    },
     infra::db::postgres_connection::PgPool,
 };
 use diesel::{
     sql_query,
-    sql_types::{Nullable, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
     QueryableByName,
 };
 use diesel_async::RunQueryDsl;
@@ -45,6 +48,12 @@ struct Delivery {
     delivery_attempts: i32,
     #[diesel(sql_type=diesel::sql_types::Integer)]
     available_credits: i32,
+    #[diesel(sql_type=Nullable<Jsonb>)]
+    grants: Option<serde_json::Value>,
+    #[diesel(sql_type=Nullable<Text>)]
+    weekly: Option<String>,
+    #[diesel(sql_type=diesel::sql_types::Integer)]
+    check_in_streak: i32,
 }
 /// One-line LINE notice for web turns completed since LINE's previous message in the same story.
 pub fn web_activity_notice(web_turns: i64, web_origin: &str, session_id: Uuid) -> Option<String> {
@@ -90,6 +99,37 @@ fn credit_card(
         quick_reply: None,
     })
 }
+/// Receipt card shown before the reply when this turn claimed a comeback gift (`jobs.grants`
+/// written by admit_turn). `grants.streak` is null when the user had already checked in today,
+/// so the user's current streak stands in for the calendar. First delivery attempt only, like
+/// [`credit_card`].
+fn comeback_receipt(
+    grants: Option<&serde_json::Value>,
+    weekly: &[i32],
+    fallback_streak: i32,
+    delivery_attempts: i32,
+) -> Option<LineMessage> {
+    use crate::infra::line::retention_flex;
+    if delivery_attempts > 1 {
+        return None;
+    }
+    let grants = grants?;
+    let int = |key: &str| grants[key].as_i64().and_then(|n| i32::try_from(n).ok());
+    let comeback = int("comeback").filter(|&n| n > 0)?;
+    let after = int("available_after")?;
+    let daily = int("daily").unwrap_or(0);
+    let streak = int("streak").unwrap_or(fallback_streak).max(1);
+    let before = after.saturating_sub(daily).saturating_sub(comeback).max(0);
+    Some(LineMessage::Flex {
+        alt_text: retention_flex::comeback_receipt_alt(comeback),
+        contents: retention_flex::build_comeback_receipt_flex(
+            weekly, streak, daily, comeback, before, after,
+        ),
+        sender_name: String::new(),
+        sender_icon_url: String::new(),
+        quick_reply: None,
+    })
+}
 /// Same header as the LIFF opening bubble: the story's latest location and time, falling back to the scene's.
 pub(crate) fn reply_bubble(
     content: &str,
@@ -115,7 +155,7 @@ pub async fn deliver_pending(
     // Expired final attempts must not remain pending forever after a process crash.
     sql_query("UPDATE jobs SET delivery_status='failed' WHERE origin='line' AND delivery_status='pending' AND delivery_retry_at<now() AND (delivery_attempts>=10 OR delivery_first_attempt_at<now()-interval '23 hours')")
         .execute(&mut conn).await?;
-    let rows=sql_query("WITH selected AS (SELECT j.id FROM jobs j JOIN users u ON u.id=j.user_id WHERE j.origin='line' AND j.delivery_status='pending' AND j.delivery_attempts<10 AND (j.delivery_first_attempt_at IS NULL OR j.delivery_first_attempt_at>now()-interval '23 hours') AND (j.delivery_retry_at IS NULL OR j.delivery_retry_at<now()) AND u.status='active' AND u.account_status='active' ORDER BY j.completed_at FOR UPDATE OF j SKIP LOCKED LIMIT 1), claimed AS (UPDATE jobs SET delivery_retry_at=now()+interval '90 seconds',delivery_lease_token=gen_random_uuid(),delivery_first_attempt_at=coalesce(delivery_first_attempt_at,now()),delivery_attempts=delivery_attempts+1 WHERE id IN(SELECT id FROM selected) RETURNING *) SELECT j.id,j.line_user_id,j.delivery_lease_token,j.reply_token,j.created_at,coalesce(j.result->>'content','ขอโทษนะ ระบบยังตอบไม่ได้ และไม่ได้หักเครดิต ลองส่งข้อความใหม่อีกครั้งนะ') AS content,c.name,coalesce(c.avatar_url,'') AS avatar,j.session_id,(SELECT count(*) FROM jobs w WHERE w.session_id=j.session_id AND w.user_id=j.user_id AND w.origin='web' AND w.kind='turn' AND w.status='completed' AND w.completed_at<j.created_at AND w.completed_at>coalesce((SELECT max(p.created_at) FROM jobs p WHERE p.session_id=j.session_id AND p.user_id=j.user_id AND p.origin='line' AND p.id<>j.id AND p.created_at<j.created_at),'-infinity'::timestamptz)) AS web_turns,coalesce(s.current_location,sc.location) AS location,coalesce(s.scene_time,sc.time_of_day) AS time_of_day,sc.atmosphere,j.delivery_attempts,coalesce((SELECT greatest(cb.balance-cb.reserved,0) FROM credit_balances cb WHERE cb.user_id=j.user_id),0) AS available_credits FROM claimed j JOIN roleplay_sessions s ON s.id=j.session_id JOIN characters c ON c.id=s.character_id JOIN scenes sc ON sc.id=s.scene_id").load::<Delivery>(&mut conn).await?;
+    let rows=sql_query("WITH selected AS (SELECT j.id FROM jobs j JOIN users u ON u.id=j.user_id WHERE j.origin='line' AND j.delivery_status='pending' AND j.delivery_attempts<10 AND (j.delivery_first_attempt_at IS NULL OR j.delivery_first_attempt_at>now()-interval '23 hours') AND (j.delivery_retry_at IS NULL OR j.delivery_retry_at<now()) AND u.status='active' AND u.account_status='active' ORDER BY j.completed_at FOR UPDATE OF j SKIP LOCKED LIMIT 1), claimed AS (UPDATE jobs SET delivery_retry_at=now()+interval '90 seconds',delivery_lease_token=gen_random_uuid(),delivery_first_attempt_at=coalesce(delivery_first_attempt_at,now()),delivery_attempts=delivery_attempts+1 WHERE id IN(SELECT id FROM selected) RETURNING *) SELECT j.id,j.line_user_id,j.delivery_lease_token,j.reply_token,j.created_at,coalesce(j.result->>'content','ขอโทษนะ ระบบยังตอบไม่ได้ และไม่ได้หักเครดิต ลองส่งข้อความใหม่อีกครั้งนะ') AS content,c.name,coalesce(c.avatar_url,'') AS avatar,j.session_id,(SELECT count(*) FROM jobs w WHERE w.session_id=j.session_id AND w.user_id=j.user_id AND w.origin='web' AND w.kind='turn' AND w.status='completed' AND w.completed_at<j.created_at AND w.completed_at>coalesce((SELECT max(p.created_at) FROM jobs p WHERE p.session_id=j.session_id AND p.user_id=j.user_id AND p.origin='line' AND p.id<>j.id AND p.created_at<j.created_at),'-infinity'::timestamptz)) AS web_turns,coalesce(s.current_location,sc.location) AS location,coalesce(s.scene_time,sc.time_of_day) AS time_of_day,sc.atmosphere,j.delivery_attempts,coalesce((SELECT greatest(cb.balance-cb.reserved,0) FROM credit_balances cb WHERE cb.user_id=j.user_id),0) AS available_credits,j.grants,(SELECT value FROM app_config WHERE key='daily_checkin_weekly_credits') AS weekly,coalesce((SELECT check_in_streak FROM users WHERE id=j.user_id),0) AS check_in_streak FROM claimed j JOIN roleplay_sessions s ON s.id=j.session_id JOIN characters c ON c.id=s.character_id JOIN scenes sc ON sc.id=s.scene_id").load::<Delivery>(&mut conn).await?;
     drop(conn);
     for item in rows {
         let contents = reply_bubble(
@@ -128,6 +168,13 @@ pub async fn deliver_pending(
             &liff_base_url,
             &item.name,
             item.available_credits,
+            item.delivery_attempts,
+        );
+        let weekly = CheckInConfig::from_config_value(item.weekly.as_deref()).weekly_credits;
+        let receipt = comeback_receipt(
+            item.grants.as_ref(),
+            &weekly,
+            item.check_in_streak,
             item.delivery_attempts,
         );
         let message = LineMessage::Flex {
@@ -145,6 +192,7 @@ pub async fn deliver_pending(
                 sender_icon_url: String::new(),
             });
         }
+        messages.extend(receipt);
         messages.push(message);
         messages.extend(credit_nudge);
         // One claim at a time; the entire network attempt ends before its lease expires.
@@ -184,6 +232,7 @@ pub async fn deliver_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     fn card_title(card: Option<LineMessage>) -> Option<String> {
         match card? {
             LineMessage::Flex { contents, .. } => contents["body"]["contents"][0]["text"]
@@ -238,6 +287,50 @@ mod tests {
             contents["body"]["contents"][1]["text"],
             "เติม 29฿ คุยกับพีทต่อได้อีก 25 ข้อความ"
         );
+    }
+    const WEEKLY: [i32; 7] = [2, 3, 4, 4, 4, 4, 10];
+    /// (alt text, sender name, rendered contents) of a flex card.
+    fn flex_parts(card: Option<LineMessage>) -> (String, String, String) {
+        match card {
+            Some(LineMessage::Flex {
+                alt_text,
+                contents,
+                sender_name,
+                ..
+            }) => (alt_text, sender_name, contents.to_string()),
+            _ => panic!("expected a flex card"),
+        }
+    }
+    #[test]
+    fn receipt_only_for_comeback_first_attempt() {
+        let grants = json!({"daily":3,"streak":2,"comeback":8,"available_after":11});
+        let (alt, _, _) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 2, 1));
+        assert!(alt.contains("+8"), "{alt}");
+        assert!(comeback_receipt(Some(&grants), &WEEKLY, 2, 2).is_none());
+        let no_gift = json!({"daily":3,"streak":2,"comeback":0,"available_after":3});
+        assert!(comeback_receipt(Some(&no_gift), &WEEKLY, 2, 1).is_none());
+        assert!(comeback_receipt(None, &WEEKLY, 2, 1).is_none());
+    }
+    #[test]
+    fn receipt_is_system_and_shows_balance_change() {
+        let grants = json!({"daily":3,"streak":2,"comeback":8,"available_after":11});
+        let (_, sender, rendered) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 2, 1));
+        assert_eq!(sender, "");
+        assert!(rendered.contains("0 → 11"), "{rendered}");
+        assert!(rendered.contains("เช็กอินวันที่ 2"), "{rendered}");
+    }
+    #[test]
+    fn receipt_without_check_in_uses_current_streak() {
+        // Already checked in today: admit_turn records streak null and daily 0.
+        let grants = json!({"daily":0,"streak":null,"comeback":8,"available_after":13});
+        let (_, _, rendered) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 4, 1));
+        assert!(rendered.contains("5 → 13"), "{rendered}");
+        assert!(!rendered.contains("เช็กอินวันที่"), "no check-in row when daily is 0");
+        assert_eq!(rendered.matches('✓').count(), 3, "calendar on day 4 of the week");
+        // A user with no streak yet still gets a valid day-1 calendar.
+        let (_, _, rendered) = flex_parts(comeback_receipt(Some(&grants), &WEEKLY, 0, 1));
+        assert_eq!(rendered.matches('✓').count(), 0);
+        assert_eq!(rendered.matches('◆').count(), 1);
     }
     #[test]
     fn no_notice_without_web_turns() {
