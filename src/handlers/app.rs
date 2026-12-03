@@ -20,8 +20,8 @@ use tracing_subscriber::EnvFilter;
 use crate::config::DotEnvyConfig;
 use crate::domain::repositories::{
     AnalyticsEventRepository, AppConfigRepository, CharacterRepository, CreditRepository,
-    JobRepository, MessageRepository, PaymentOrderRepository, RoleplaySessionRepository,
-    SceneRepository, TagDefinitionRepository, UserRepository,
+    JobRepository, MessageRepository, PaymentOrderRepository, ReengagementRepository,
+    RoleplaySessionRepository, SceneRepository, TagDefinitionRepository, UserRepository,
 };
 use crate::domain::services::ai_client::AiClient;
 use crate::domain::services::line_client::LineClient;
@@ -387,6 +387,11 @@ fn spawn_background_tasks(
         Arc::clone(&repos.job_repo),
         Arc::clone(&repos.session_repo),
         Arc::clone(&repos.character_repo),
+        Arc::clone(&repos.scene_repo),
+        Arc::clone(&repos.message_repo),
+        Arc::clone(&repos.reengagement_repo),
+        Arc::clone(ai_client),
+        Arc::clone(config_repo),
         Arc::clone(line_client),
     ));
 
@@ -464,6 +469,7 @@ struct Repositories {
     payment_order_repo: Arc<dyn PaymentOrderRepository>,
     tag_def_repo: Arc<dyn TagDefinitionRepository>,
     analytics_event_repo: Arc<dyn AnalyticsEventRepository>,
+    reengagement_repo: Arc<dyn ReengagementRepository>,
 }
 
 struct Infrastructure {
@@ -484,8 +490,8 @@ fn create_infrastructure(config: &DotEnvyConfig, db_pool: &Arc<PgPool>) -> Infra
     use crate::infra::db::repositories::{
         AnalyticsEventPostgres, AppConfigPostgres, CachedAppConfigRepository,
         CachedCharacterRepository, CachedSceneRepository, CharacterPostgres, CreditPostgres,
-        JobPostgres, MessagePostgres, PaymentOrderPostgres, RoleplaySessionPostgres, ScenePostgres,
-        TagDefinitionPostgres, UserPostgres,
+        JobPostgres, MessagePostgres, PaymentOrderPostgres, ReengagementPostgres,
+        RoleplaySessionPostgres, ScenePostgres, TagDefinitionPostgres, UserPostgres,
     };
 
     // Character/scene form a rarely-changing catalog read on every roleplay turn;
@@ -509,6 +515,7 @@ fn create_infrastructure(config: &DotEnvyConfig, db_pool: &Arc<PgPool>) -> Infra
         payment_order_repo: Arc::new(PaymentOrderPostgres::new(Arc::clone(db_pool))),
         tag_def_repo: Arc::new(TagDefinitionPostgres::new(Arc::clone(db_pool))),
         analytics_event_repo: Arc::new(AnalyticsEventPostgres::new(Arc::clone(db_pool))),
+        reengagement_repo: Arc::new(ReengagementPostgres::new(Arc::clone(db_pool))),
     };
 
     let line_client: Arc<dyn LineClient> = Arc::new(crate::infra::line::LineClientImpl::new(
