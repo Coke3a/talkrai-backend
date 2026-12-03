@@ -91,7 +91,7 @@ fn credit_card(
     })
 }
 /// Same header as the LIFF opening bubble: the story's latest location and time, falling back to the scene's.
-fn reply_bubble(
+pub(crate) fn reply_bubble(
     content: &str,
     location: &str,
     time_of_day: &str,

@@ -194,11 +194,188 @@ pub fn build_reengagement_flex(character_name: &str, portrait_url: Option<&str>)
     bubble
 }
 
+/// Alt text for the comeback gift card (shown in notifications / chat list).
+pub fn comeback_gift_alt(name: &str, bonus: i32) -> String {
+    format!("{}ฝากของขวัญไว้ให้คุณ +{} เครดิต", name, bonus)
+}
+
+/// Alt text for the comeback receipt card.
+pub fn comeback_receipt_alt(comeback: i32) -> String {
+    format!("ได้รับของขวัญต้อนรับกลับ +{} เครดิต", comeback)
+}
+
+/// Comeback gift card attached to a re-engagement nudge for a low-credit user. The green button
+/// sends the same opener as the plain nudge ("กลับมาแล้ว"), which is what claims the gift.
+/// `turns` = how many messages the bonus (plus today's check-in) buys; `deadline_label` is a
+/// preformatted Thai date/time.
+pub fn build_comeback_gift_flex(
+    character_name: &str,
+    bonus: i32,
+    turns: i32,
+    deadline_label: &str,
+) -> Value {
+    json!({
+        "type": "bubble",
+        "size": "kilo",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": INK_900,
+            "paddingAll": "20px",
+            "spacing": "sm",
+            "contents": [
+                { "type": "text", "text": format!("🎁 {}ฝากของขวัญไว้ให้คุณ", character_name), "color": BONE, "size": "md", "wrap": true },
+                { "type": "text", "text": format!("+{} เครดิต", bonus), "color": GOLD, "size": "3xl", "weight": "bold", "margin": "md" },
+                { "type": "text", "text": format!("รวมเช็กอินวันนี้ คุยต่อได้ {} ข้อความ", turns), "color": BONE_MUTED, "size": "sm", "wrap": true }
+            ]
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": INK_900,
+            "paddingAll": "20px",
+            "paddingTop": "0px",
+            "spacing": "sm",
+            "contents": [
+                { "type": "button", "style": "primary", "color": LINE_GREEN, "height": "sm",
+                  "action": { "type": "message", "label": "รับของขวัญ แล้วคุยต่อ", "text": "กลับมาแล้ว" } },
+                { "type": "text", "text": format!("รับได้ถึง {}", deadline_label), "color": BONE_FAINT, "size": "xs", "align": "center", "wrap": true }
+            ]
+        }
+    })
+}
+
+/// One receipt row: label left, gold amount right.
+fn receipt_row(label: &str, amount: String) -> Value {
+    json!({
+        "type": "box",
+        "layout": "baseline",
+        "margin": "md",
+        "spacing": "sm",
+        "contents": [
+            { "type": "text", "text": label, "color": BONE, "size": "sm", "flex": 0 },
+            { "type": "text", "text": amount, "color": GOLD, "size": "sm", "weight": "bold", "align": "end" }
+        ]
+    })
+}
+
+/// Receipt shown before the character's reply when a comeback gift was just claimed: the gift,
+/// today's check-in (only when it paid out), the weekly calendar, and the balance change.
+/// `streak`/`weekly_credits` mirror `build_daily_checkin_flex`.
+pub fn build_comeback_receipt_flex(
+    weekly_credits: &[i32],
+    streak: i32,
+    daily: i32,
+    comeback: i32,
+    before: i32,
+    after: i32,
+) -> Value {
+    let cycle_day = (streak - 1).rem_euclid(WEEK_LEN) + 1;
+    let cells: Vec<Value> = (0..WEEK_LEN)
+        .map(|i| {
+            let amount = weekly_credits.get(i as usize).copied().unwrap_or(0);
+            checkin_cell(i + 1, cycle_day, amount)
+        })
+        .collect();
+
+    let mut contents: Vec<Value> = vec![
+        json!({ "type": "text", "text": "✦ ได้รับแล้ว", "color": GOLD, "size": "xs", "weight": "bold" }),
+        receipt_row("🎁 ของขวัญต้อนรับกลับ", format!("+{}", comeback)),
+    ];
+    if daily > 0 {
+        contents.push(receipt_row(
+            &format!("📅 เช็กอินวันที่ {}", streak),
+            format!("+{}", daily),
+        ));
+    }
+    contents.push(json!({ "type": "separator", "margin": "lg", "color": INK_700 }));
+    contents.push(json!({ "type": "box", "layout": "horizontal", "margin": "lg", "spacing": "xs", "contents": cells }));
+    contents.push(json!({ "type": "separator", "margin": "lg", "color": INK_700 }));
+    contents.push(receipt_row(
+        "เครดิตตอนนี้",
+        format!("{} → {}", before, after),
+    ));
+
+    json!({
+        "type": "bubble",
+        "size": "giga",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": INK_900,
+            "paddingAll": "20px",
+            "spacing": "sm",
+            "contents": contents
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const WEEKLY: [i32; 7] = [2, 3, 4, 4, 4, 4, 10];
+
+    #[test]
+    fn gift_flex_copy_and_action() {
+        let v = build_comeback_gift_flex("ลุค", 8, 5, "ส. 5 ธ.ค. 20:00");
+        let button = &v["footer"]["contents"][0];
+        assert_eq!(button["type"], "button");
+        assert_eq!(button["color"], LINE_GREEN);
+        assert_eq!(button["action"]["type"], "message");
+        assert_eq!(button["action"]["text"], "กลับมาแล้ว");
+        assert_eq!(button["action"]["label"], "รับของขวัญ แล้วคุยต่อ");
+        let rendered = serde_json::to_string(&v).expect("serialize");
+        assert!(rendered.contains("🎁 ลุคฝากของขวัญไว้ให้คุณ"));
+        assert!(rendered.contains("+8 เครดิต"));
+        assert!(rendered.contains("รวมเช็กอินวันนี้ คุยต่อได้ 5 ข้อความ"));
+        assert!(rendered.contains("รับได้ถึง ส. 5 ธ.ค. 20:00"));
+    }
+
+    #[test]
+    fn comeback_alt_texts() {
+        assert_eq!(
+            comeback_gift_alt("ลุค", 8),
+            "ลุคฝากของขวัญไว้ให้คุณ +8 เครดิต"
+        );
+        assert_eq!(comeback_receipt_alt(8), "ได้รับของขวัญต้อนรับกลับ +8 เครดิต");
+    }
+
+    #[test]
+    fn receipt_flex_rows() {
+        let v = build_comeback_receipt_flex(&WEEKLY, 2, 3, 8, 0, 11);
+        let rendered = serde_json::to_string(&v).expect("serialize");
+        assert!(rendered.contains("✦ ได้รับแล้ว"));
+        assert!(rendered.contains("ของขวัญต้อนรับกลับ"));
+        assert!(rendered.contains("+8"));
+        assert!(rendered.contains("เช็กอินวันที่ 2"));
+        assert!(rendered.contains("+3"));
+        assert!(rendered.contains("เครดิตตอนนี้"));
+        assert!(rendered.contains("0 → 11"));
+    }
+
+    #[test]
+    fn receipt_flex_omits_checkin_row_when_no_daily() {
+        let v = build_comeback_receipt_flex(&WEEKLY, 2, 0, 8, 0, 8);
+        let rendered = serde_json::to_string(&v).expect("serialize");
+        assert!(!rendered.contains("เช็กอิน"));
+        assert!(rendered.contains("0 → 8"));
+    }
+
+    #[test]
+    fn receipt_flex_calendar_marks_today() {
+        // streak 2 → cycle-day 2 → cell index 1 is today (◆).
+        let v = build_comeback_receipt_flex(&WEEKLY, 2, 3, 8, 0, 11);
+        let contents = v["body"]["contents"].as_array().expect("array");
+        let cells = contents
+            .iter()
+            .find(|c| c["layout"] == "horizontal")
+            .expect("calendar row")["contents"]
+            .clone();
+        assert_eq!(cells.as_array().expect("cells").len(), 7);
+        assert_eq!(cells[1]["contents"][1]["text"], "◆");
+        assert_eq!(cells[0]["contents"][1]["text"], "✓");
+    }
 
     #[test]
     fn checkin_flex_is_a_giga_bubble() {
