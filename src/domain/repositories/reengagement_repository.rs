@@ -26,8 +26,9 @@ pub struct SendState {
 
 #[async_trait]
 pub trait ReengagementRepository: Send + Sync {
-    /// `today` is the Asia/Bangkok date supplied by the caller. Users with a send inside the
-    /// cooldown, a send on `today`, or a reply in flight on the story are left out.
+    /// `today` is the Asia/Bangkok date supplied by the caller. Users with a send dated within
+    /// the last `ceil(cooldown_hours / 24)` Bangkok days or on `today`, or a reply in flight on
+    /// the story, are left out.
     async fn find_targets(
         &self,
         today: NaiveDate,

@@ -179,12 +179,21 @@ async fn targets_respect_cooldown_and_channel() {
         .await
         .unwrap();
     let eligible = story(&mut conn, today, "line", 1, "12:00").await;
+    // Stage 1 went out yesterday evening, under 48 h ago: stage 3 must still go out today.
+    let spaced = story(&mut conn, today, "line", 3, "12:00").await;
+    sql_query("INSERT INTO reengagement_sends(user_id,session_id,stage,sent_on,sent_at,delivered_at) VALUES($1,$2,1,$3-2,now()-interval '47 hours',now()-interval '47 hours')")
+        .bind::<SqlUuid, _>(spaced.user)
+        .bind::<SqlUuid, _>(spaced.session)
+        .bind::<Date, _>(today)
+        .execute(&mut conn)
+        .await
+        .unwrap();
     drop(conn);
     let found = mine(
         repo.find_targets(today, 48, 100_000).await.unwrap(),
-        &[&cooled, &on_web, &busy, &eligible],
+        &[&cooled, &on_web, &busy, &eligible, &spaced],
     );
-    assert_eq!(found, vec![eligible.session]);
+    assert_eq!(found, vec![eligible.session, spaced.session]);
     // Leave no pending job behind for other suites' workers.
     let mut conn = pool.get().await.unwrap();
     sql_query("UPDATE jobs SET status='failed' WHERE session_id=$1")
@@ -213,6 +222,7 @@ async fn reserve_send_is_once_per_day() {
             .unwrap(),
         None
     );
+    // Cooldown 0 blocks no earlier day, so only the same-day rule can exclude this user.
     let found = mine(repo.find_targets(today, 0, 100_000).await.unwrap(), &[&s]);
     assert!(found.is_empty(), "today's reservation also removes the user from today's targets");
 }
