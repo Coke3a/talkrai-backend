@@ -1,12 +1,10 @@
 name: Daily Re-engagement
 
-# Fires the idempotent internal endpoint that enqueues evening reminder jobs (spec §C.7).
-# 13:00 UTC = 20:00 ICT — the product's "alone at night" prime moment.
-# GitHub cron can drift under load; if exact timing matters later, move to a Fly.io scheduled
-# machine in sin. The backend is unchanged either way.
+# MANUAL FALLBACK ONLY. The daily 20:00 ICT trigger lives in the ops-worker repo (Cloudflare cron
+# "0 13 * * *", job talkrai.daily-reengagement), which records every run in D1. GitHub's schedule fired
+# 8-14 h late (nudges landed ~04:00 ICT), so it was removed on 2026-12-08. Do not re-add a schedule here.
+# Running this by hand sends real LINE pushes; the endpoint is idempotent per Bangkok day.
 on:
-  schedule:
-    - cron: "0 13 * * *"
   workflow_dispatch: {}
 
 jobs:
